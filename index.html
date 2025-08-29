@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistema de SIMs — Demo LocalStorage</title>
+  <!-- XLSX para leer y escribir Excel -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Chart.js para gráficas -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root{--bg:#0f172a;--panel:#111827;--card:#1f2937;--ink:#e5e7eb;--mut:#9ca3af;--ok:#22c55e;--warn:#f59e0b;--danger:#ef4444}
+    /* Tema claro */
+    :root[data-theme="light"]{
+      --bg:#f8fafc; --panel:#e5e7eb; --card:#ffffff; --ink:#0f172a; --mut:#475569;
+      --ok:#16a34a; --warn:#d97706; --danger:#dc2626;
+    }
+
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+    header{background:var(--panel);color:#fff;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .wrap{display:flex;min-height:calc(100dvh - 48px)}
+    .sidebar{width:220px;background:var(--panel);border-right:1px solid #273244;padding:10px}
+    .nav-item{padding:10px;border-radius:8px;cursor:pointer;color:#cbd5e1}
+    .nav-item:hover{background:#0b1220}
+    .nav-item.active{background:#0b1220;border:1px solid #334155}
+    .main{flex:1;padding:16px}
+    .card{background:var(--card);padding:16px;border-radius:10px;margin:12px 0}
+    input,select,button,textarea{padding:10px;border-radius:8px;border:1px solid #334155;background:#0b1220;color:#e5e7eb}
+    :root[data-theme="light"] input,:root[data-theme="light"] select,:root[data-theme="light"] button,:root[data-theme="light"] textarea{background:#f1f5f9;color:#0f172a;border-color:#cbd5e1}
+    button{cursor:pointer}
+    .badge{padding:6px 10px;border-radius:999px;border:1px solid #334155;background:#0b1220;color:#93c5fd;font-size:12px}
+    :root[data-theme="light"] .badge{background:#eef2ff;color:#1e3a8a;border-color:#c7d2fe}
+    .hidden{display:none}
+    table{width:100%;border-collapse:collapse}
+    th,td{padding:8px;border-bottom:1px solid #334155;text-align:left;font-size:13px}
+    thead th{background:#0f172a;position:sticky;top:0}
+    :root[data-theme="light"] thead th{background:#e2e8f0;color:#0f172a}
+    .grid{display:grid;gap:12px}
+    .cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+    @media(max-width:900px){.cols-4{grid-template-columns:repeat(2,1fr)}.cols-3,.cols-2{grid-template-columns:1fr}.sidebar{width:200px}}
+    .kpi{display:flex;flex-direction:column;gap:6px}
+    .kpi .big{font-size:24px;font-weight:700}
+    .preview{max-height:220px;overflow:auto;border:1px solid #334155;margin-top:8px}
+
+    /* Toasts */
+    #toastBox{position:fixed;right:12px;bottom:12px;z-index:9999;display:flex;flex-direction:column;gap:8px}
+    .toast{
+      border:1px solid #334155;background:#0b1220;color:#e5e7eb;
+      padding:10px 12px;border-radius:10px;box-shadow:0 10px 20px rgba(0,0,0,.25);
+      animation:slidein .15s ease-out;
+    }
+    .toast.ok{border-color:var(--ok)}
+    .toast.warn{border-color:var(--warn)}
+    .toast.danger{border-color:var(--danger)}
+    @keyframes slidein{from{transform:translateY(8px);opacity:0}to{transform:translateY(0);opacity:1}}
+  </style>
+</head>
+<body>
+  <header>
+    <h2 style="margin:0">Sistema de SIMs</h2>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="badge" onclick="toggleTheme()" title="Cambiar tema">🌓 Tema</button>
+    </div>
+  </header>
+
+  <!-- LOGIN -->
+  <div id="loginView" class="card" style="max-width:520px;margin:28px auto;">
+    <h3>Iniciar sesión</h3>
+    <div class="grid cols-2">
+      <div><label>Usuario</label><input id="loginUser" placeholder="admin / dist / vend" /></div>
+      <div><label>Contraseña</label><input id="loginPass" type="password" placeholder="••••••" /></div>
+    </div>
+    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="badge" onclick="doLogin()">Entrar</button>
+      <span class="badge">Demo: admin/admin123 · dist/dist123 · vend/vend123</span>
+    </div>
+  </div>
+
+  <!-- APP -->
+  <div id="app" class="hidden">
+    <div class="wrap">
+      <aside id="sidebar" class="sidebar"></aside>
+      <main class="main">
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+          <span id="userBadge" class="badge hidden"></span>
+          <button class="badge" onclick="logout()">Cerrar sesión</button>
+        </div>
+        <div id="view"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toasts -->
+  <div id="toastBox"></div>
+
+<script>
+/* ===== Config Tema ===== */
+const THEME_KEY='simsys_theme';
+function applyTheme(t){ document.documentElement.setAttribute('data-theme', t); localStorage.setItem(THEME_KEY,t); }
+function toggleTheme(){ const cur=localStorage.getItem(THEME_KEY)||'dark'; applyTheme(cur==='dark'?'light':'dark'); }
+(function initTheme(){
+  const saved=localStorage.getItem(THEME_KEY);
+  const prefersDark=window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  applyTheme(saved || (prefersDark?'dark':'light'));
+})();
+
+/* ===== Toasts ===== */
+function toast(msg,type='ok',ms=2800){
+  const box=document.getElementById('toastBox'); if(!box) return alert(msg);
+  const d=document.createElement('div'); d.className='toast '+type; d.textContent=msg;
+  box.appendChild(d);
+  setTimeout(()=>{ d.style.opacity='0'; d.style.transform='translateY(6px)'; 
+    setTimeout(()=>d.remove(),220);
+  },ms);
+}
+
+/* ===== Estado y utils ===== */
+const LS_KEY='simsys_v3';
+const nowISO=()=>new Date().toISOString();
+const byId=id=>document.getElementById(id);
+const uuid=()=>Math.random().toString(36).substring(2,9)+Date.now().toString(36);
+const ROLES={admin:'Administrador',distribuidor:'Distribuidor',vendedor:'Vendedor'};
+
+function DEFAULT_STATE(){
+  return {
+    users:[
+      {id:'u_admin',username:'admin',pass:'admin123',role:'admin'},
+      {id:'u_dist',username:'dist',pass:'dist123',role:'distribuidor'},
+      {id:'u_vend',username:'vend',pass:'vend123',role:'vendedor'}
+    ],
+    carriers:['TELCEL','AT&T','MOVISTAR'],
+    sims:[],       // {id,icc,dn,carrier,ownerRole,ownerId,status,acceptedAt,expiresAt}
+    recargas:[],   // {id,numbers,amount,carrier,scheduleAt,createdBy,createdAt}
+    transfers:[],  // {id,items:[{icc,dn}],fromId,toId,toRole,status,createdAt,approvedAt,approvedBy}
+    history:[],
+    currentUser:null
+  };
+}
+function load(){const raw=localStorage.getItem(LS_KEY); if(!raw){const s=DEFAULT_STATE(); localStorage.setItem(LS_KEY,JSON.stringify(s)); return s;} try{return JSON.parse(raw);}catch(e){const s=DEFAULT_STATE(); localStorage.setItem(LS_KEY,JSON.stringify(s)); return s;}}
+function save(s){localStorage.setItem(LS_KEY,JSON.stringify(s));}
+let STATE=load();
+
+function pushHistory(type,msg,meta){ STATE.history.unshift({id:uuid(),type,msg,meta:meta||{},at:nowISO(),uid:STATE.currentUser?.id}); save(STATE); }
+function daysLeft(iso){ if(!iso) return null; return Math.ceil((new Date(iso).getTime()-Date.now())/86400000); }
+function existsSim(icc,dn){ return STATE.sims.some(s=> (icc && s.icc===icc) || (dn && s.dn===dn)); }
+function normalizeNum(v){ return String(v||'').replace(/\D/g,''); }
+
+/* ===== Auth ===== */
+function doLogin(){
+  const u=byId('loginUser').value.trim();
+  const p=byId('loginPass').value.trim();
+  const user=STATE.users.find(x=>x.username===u && x.pass===p);
+  if(!user){toast('Credenciales inválidas','danger');return;}
+  STATE.currentUser=user; save(STATE);
+  byId('loginView').classList.add('hidden');
+  byId('app').classList.remove('hidden');
+  renderSidebar('dashboard'); openTab('dashboard');
+  toast('Bienvenido, '+user.username,'ok');
+}
+function logout(){
+  try{
+    const raw = localStorage.getItem(LS_KEY);
+    let s = raw ? JSON.parse(raw) : DEFAULT_STATE();
+    s.currentUser = null;
+    localStorage.setItem(LS_KEY, JSON.stringify(s));
+  }catch(e){
+    STATE.currentUser = null;
+    save(STATE);
+  }
+  location.replace(location.href.split('#')[0]);
+}
+
+/* ===== Menú por rol ===== */
+const ALL_TABS=[
+  {id:'dashboard',label:'Dashboard',roles:['admin','distribuidor','vendedor']},
+  {id:'stock',label:'Stock',roles:['admin','distribuidor','vendedor']},
+  {id:'transfer',label:'Transferencias',roles:['admin','distribuidor','vendedor']},
+  {id:'ventas',label:'Ventas (Ranking)',roles:['admin','distribuidor','vendedor']},
+  {id:'usuarios',label:'Usuarios',roles:['admin']},
+  {id:'carriers',label:'Carriers',roles:['admin']},
+  {id:'recarga_masiva',label:'Recarga masiva',roles:['admin','distribuidor','vendedor']},
+  {id:'recarga_individual',label:'Recarga individual',roles:['admin','distribuidor','vendedor']},
+  {id:'cargar_sims',label:'Cargar SIMs Excel',roles:['admin','distribuidor']},
+  {id:'herramientas',label:'Herramientas',roles:['admin']}
+];
+function renderSidebar(active){
+  const sb=byId('sidebar'); sb.innerHTML='';
+  const u=STATE.currentUser;
+  ALL_TABS.filter(t=>t.roles.includes(u.role)).forEach(t=>{
+    const d=document.createElement('div');
+    d.className='nav-item'+(active===t.id?' active':'');
+    d.textContent=t.label;
+    d.onclick=()=>openTab(t.id);
+    sb.appendChild(d);
+  });
+  const ub=byId('userBadge'); ub.textContent=`${u.username} — ${ROLES[u.role]}`; ub.classList.remove('hidden');
+}
+function openTab(id){
+  // Guardia: si no hay sesión, vuelve a login
+  if(!STATE.currentUser){
+    byId('app').classList.add('hidden');
+    byId('loginView').classList.remove('hidden');
+    return;
+  }
+  renderSidebar(id); const v=byId('view');
+  if(id==='dashboard') return renderDashboard(v);
+  if(id==='stock') return renderStock(v);
+  if(id==='transfer') return renderTransfer(v);
+  if(id==='ventas') return renderVentas(v);
+  if(id==='usuarios') return renderUsuarios(v);
+  if(id==='carriers') return renderCarriers(v);
+  if(id==='recarga_masiva') return renderRecargaMasiva(v);
+  if(id==='recarga_individual') return renderRecargaIndividual(v);
+  if(id==='cargar_sims') return renderCargarSIMs(v);
+  if(id==='herramientas') return renderHerramientas(v);
+}
+
+/* ===== Excel utils (leer) ===== */
+async function readExcelFile(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=(e)=>{ try{ const data=new Uint8Array(e.target.result); const wb=XLSX.read(data,{type:'array'}); const sheet=wb.Sheets[wb.SheetNames[0]]; const json=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:false}); resolve(json);}catch(err){reject(err);} };
+    reader.onerror=(e)=>reject(e);
+    reader.readAsArrayBuffer(file);
+  });
+}
+function buildPreviewTable(rows,target){const el=byId(target);const headers=Object.keys(rows[0]||{});if(!headers.length){el.textContent='Sin columnas';return;}const th='<tr>'+headers.map(h=>`<th>${h}</th>`).join('')+'</tr>';const tb=rows.map(r=>'<tr>'+headers.map(h=>`<td>${String(r[h]).slice(0,60)}</td>`).join('')+'</tr>').join('');el.innerHTML=`<table>${th}${tb}</table>`;}
+function detectColumns(headers){const norm=h=>String(h).toLowerCase().replace(/\s|_/g,'');return {icc:headers.find(h=>/^(icc|iccid|sim|serial)/.test(norm(h)))||null,dn:headers.find(h=>/^(dn|msisdn|numero|num|tel|telefono)/.test(norm(h)))||null,carrier:headers.find(h=>/^(carrier|compania|compa|operador|operadora|company)/.test(norm(h)))||null};}
+
+/* ===== Excel utils (escribir) ===== */
+function downloadXLSXFromAOA(filename, aoa, sheetName='Hoja1'){
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  XLSX.writeFile(wb, filename);
+}
+
+/* ===== Dashboard ===== */
+function renderDashboard(v){
+  const simsConCont = STATE.sims.filter(s=>s.expiresAt);
+  const simsMenos30 = simsConCont.filter(s=>{const d=daysLeft(s.expiresAt); return d!==null && d<30;});
+  const me=STATE.currentUser;
+  const myStock=STATE.sims.filter(s=> (s.ownerId===me.id||!s.ownerId) && (s.status||'stock')==='stock');
+  const stockCarrier = STATE.carriers.map(c=>({carrier:c,count: myStock.filter(s=>s.carrier===c).length}));
+  const ventasCarrier = STATE.carriers.map(c=>({carrier:c,total: STATE.recargas.filter(r=>r.carrier===c).reduce((sum,r)=>sum+Number(r.amount||0),0)}));
+  const vendedores=STATE.users.filter(u=>u.role==='vendedor');
+  const vendTotals=vendedores.map(u=>({user:u.username,total:STATE.recargas.filter(r=>r.createdBy===u.id).reduce((a,b)=>a+Number(b.amount||0),0)}));
+  const mejor = vendTotals.length? vendTotals.reduce((a,b)=> a.total>=b.total?a:b ) : null;
+  const peor  = vendTotals.length? vendTotals.reduce((a,b)=> a.total<=b.total?a:b ) : null;
+
+  v.innerHTML=`
+    <div class="grid cols-4">
+      <div class="card kpi"><div>SIMs con contador (≤180d)</div><div class="big">${simsConCont.length}</div></div>
+      <div class="card kpi"><div style="color:var(--warn)">SIMs &lt; 30 días</div><div class="big" style="color:var(--warn)">${simsMenos30.length}</div></div>
+      <div class="card kpi"><div>Mejor vendedor</div><div>${mejor? `${mejor.user} ($${mejor.total.toFixed(2)})`:'—'}</div></div>
+      <div class="card kpi"><div>Peor vendedor</div><div>${peor? `${peor.user} ($${peor.total.toFixed(2)})`:'—'}</div></div>
+    </div>
+
+    <div class="grid cols-2">
+      <div class="card">
+        <h3>Mi stock por carrier</h3>
+        <table><thead><tr><th>Carrier</th><th>SIMs en stock</th></tr></thead><tbody>
+          ${stockCarrier.map(sc=>`<tr><td>${sc.carrier}</td><td>${sc.count}</td></tr>`).join('')}
+        </tbody></table>
+      </div>
+      <div class="card">
+        <h3>Ventas totales por carrier ($)</h3>
+        <table><thead><tr><th>Carrier</th><th>Total</th></tr></thead><tbody>
+          ${ventasCarrier.map(vc=>`<tr><td>${vc.carrier}</td><td>$${vc.total.toFixed(2)}</td></tr>`).join('')}
+        </tbody></table>
+      </div>
+    </div>
+
+    <div class="grid cols-2">
+      <div class="card">
+        <h3>SIMs en stock por carrier</h3>
+        <canvas id="chartStockCarrier" height="140"></canvas>
+      </div>
+      <div class="card">
+        <h3>Recargas ($) por carrier</h3>
+        <canvas id="chartVentasCarrier" height="140"></canvas>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3>Historial reciente</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="badge" onclick="exportHistoryCSV()">Exportar CSV</button>
+          <button class="badge" onclick="exportHistoryXLSX()">Exportar Excel</button>
+        </div>
+      </div>
+      <table><thead><tr><th>Fecha</th><th>Usuario</th><th>Tipo</th><th>Detalle</th></tr></thead><tbody id="histRows"></tbody></table>
+    </div>
+  `;
+  const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u.username]));
+  const rows = (STATE.history||[]).slice(0,20).map(h=>`<tr><td>${new Date(h.at).toLocaleString()}</td><td>${usersById[h.uid]||'—'}</td><td>${h.type}</td><td>${h.msg}</td></tr>`).join('') || '<tr><td colspan="4" style="color:#9ca3af">Sin actividad</td></tr>';
+  byId('histRows').innerHTML = rows;
+
+  // Gráficas
+  const stockCounts = STATE.carriers.map(c=> myStock.filter(s=>s.carrier===c).length);
+  const ventasTotals = STATE.carriers.map(c=> STATE.recargas.filter(r=>r.carrier===c).reduce((sum,r)=>sum+Number(r.amount||0),0));
+
+  new Chart(byId('chartStockCarrier'), {
+    type:'bar',
+    data:{ labels:STATE.carriers, datasets:[{ label:'SIMs', data:stockCounts }] },
+    options:{ responsive:true, plugins:{ legend:{display:false} } }
+  });
+  new Chart(byId('chartVentasCarrier'), {
+    type:'pie',
+    data:{ labels:STATE.carriers, datasets:[{ label:'$ Recargas', data:ventasTotals }] },
+    options:{ responsive:true }
+  });
+}
+function exportHistoryCSV(){
+  const headers=['fecha','usuario','tipo','detalle'];
+  const lines=[headers.join(',')];
+  const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u.username]));
+  (STATE.history||[]).forEach(h=>{
+    const row=[new Date(h.at||Date.now()).toISOString(), usersById[h.uid]||'', String(h.type||'').replaceAll(',',' '), String(h.msg||'').replaceAll('\n',' ').replaceAll(',',';')];
+    lines.push(row.join(','));
+  });
+  const csv=lines.join('\n'); const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='historial.csv'; a.click(); URL.revokeObjectURL(url);
+  toast('Historial exportado a CSV','ok');
+}
+function exportHistoryXLSX(){
+  const headers=['Fecha','Usuario','Tipo','Detalle'];
+  const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u.username]));
+  const rows=(STATE.history||[]).map(h=>[
+    new Date(h.at||Date.now()).toLocaleString(),
+    usersById[h.uid]||'',
+    h.type||'',
+    (h.msg||'').replace(/\n/g,' ')
+  ]);
+  downloadXLSXFromAOA('historial.xlsx', [headers, ...rows], 'Historial');
+  toast('Historial exportado a Excel','ok');
+}
+
+/* ===== Stock ===== */
+function renderStock(v){
+  const me=STATE.currentUser;
+  v.innerHTML = `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <h3>Gestión de Stock</h3>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label>Carrier</label>
+          <select id="fCarrier">
+            <option value="">Todos</option>
+            ${STATE.carriers.map(c=>`<option value="${c}">${c}</option>`).join('')}
+          </select>
+          <label>Estado</label>
+          <select id="fStatus">
+            <option value="">Todos</option>
+            <option value="stock">Stock</option>
+            <option value="vendida">Vendida</option>
+          </select>
+          <input id="fQuery" placeholder="Buscar ICC / DN" style="min-width:180px"/>
+          <button class="badge" onclick="exportStockCSV()">Exportar CSV</button>
+          <button class="badge" onclick="exportStockXLSX()">Exportar Excel</button>
+          ${me.role!=='vendedor'?`<button class="badge" onclick="openTab('cargar_sims')">Cargar SIMs</button>`:''}
+        </div>
+      </div>
+      <div id="stockCounters" style="color:var(--mut);margin:6px 0"></div>
+      <div class="preview" style="max-height:60vh">
+        <table>
+          <thead><tr>
+            <th>ICC</th><th>DN</th><th>Carrier</th><th>Estado</th><th>Asignado a</th><th>Expira</th><th>Días</th>
+          </tr></thead>
+          <tbody id="stockRows"></tbody>
+        </table>
+      </div>
+    </div>`;
+  byId('fCarrier').onchange=applyStockFilters;
+  byId('fStatus').onchange=applyStockFilters;
+  byId('fQuery').oninput=applyStockFilters;
+  applyStockFilters();
+}
+function stockBaseList(){
+  const me=STATE.currentUser;
+  let list=[...STATE.sims];
+  if(me.role!=='admin'){ list=list.filter(s=> s.ownerId===me.id || !s.ownerId); }
+  return list;
+}
+function applyStockFilters(){
+  const carrier=(byId('fCarrier')||{}).value||'';
+  const status=(byId('fStatus')||{}).value||'';
+  const q=(byId('fQuery')||{}).value||''; const qn=q.trim().toLowerCase();
+  let list=stockBaseList();
+  if(carrier) list=list.filter(s=>s.carrier===carrier);
+  if(status) list=list.filter(s=>(s.status||'stock')===status);
+  if(qn) list=list.filter(s=> String(s.icc||'').toLowerCase().includes(qn) || String(s.dn||'').toLowerCase().includes(qn));
+  list.sort((a,b)=> (a.carrier||'').localeCompare(b.carrier||'') || (a.icc||'').localeCompare(b.icc||''));
+  const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u]));
+  const rows=list.map(s=>{
+    const dleft = s.expiresAt? Math.max(0, daysLeft(s.expiresAt)) : '';
+    const expStr = s.expiresAt? new Date(s.expiresAt).toLocaleDateString() : '';
+    const owner = s.ownerId? (usersById[s.ownerId]?.username||s.ownerId) : '—';
+    const st = s.status||'stock';
+    const warn = (typeof dleft==='number' && dleft<30)? ' style="color:var(--warn)"' : '';
+    return `<tr><td>${s.icc||''}</td><td>${s.dn||''}</td><td>${s.carrier||''}</td><td>${st}</td><td>${owner}</td><td${warn}>${expStr||'—'}</td><td${warn}>${dleft!==''?dleft:'—'}</td></tr>`;
+  }).join('');
+  byId('stockRows').innerHTML = rows || '<tr><td colspan="7" style="color:#9ca3af">Sin SIMs para mostrar</td></tr>';
+  const total=list.length;
+  const porCarrier = STATE.carriers.map(c=>({c, n:list.filter(s=>s.carrier===c).length})).filter(x=>x.n>0);
+  const cont180 = list.filter(s=>s.expiresAt).length;
+  const cont30  = list.filter(s=>{const d=daysLeft(s.expiresAt);return d!==null && d<30;}).length;
+  byId('stockCounters').innerHTML = `Total: <b>${total}</b> · Con contador: <b>${cont180}</b> · &lt;30 días: <b style="color:var(--warn)">${cont30}</b> · ${porCarrier.map(x=>`${x.c}: <b>${x.n}</b>`).join(' · ')}`;
+}
+function exportStockCSV(){
+  let list=stockBaseList();
+  const carrier=(byId('fCarrier')||{}).value||'';
+  const status=(byId('fStatus')||{}).value||'';
+  const q=(byId('fQuery')||{}).value||''; const qn=q.trim().toLowerCase();
+  if(carrier) list=list.filter(s=>s.carrier===carrier);
+  if(status) list=list.filter(s=>(s.status||'stock')===status);
+  if(qn) list=list.filter(s=> String(s.icc||'').toLowerCase().includes(qn) || String(s.dn||'').toLowerCase().includes(qn));
+  const headers=['icc','dn','carrier','status','owner','expiresAt','daysLeft'];
+  const lines=[headers.join(',')];
+  const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u.username]));
+  list.forEach(s=>{
+    const d= s.expiresAt? Math.max(0, daysLeft(s.expiresAt)) : '';
+    const row=[s.icc||'', s.dn||'', s.carrier||'', s.status||'stock', (s.ownerId?usersById[s.ownerId]:'')||'', s.expiresAt||'', d];
+    lines.push(row.map(x=> String(x).replaceAll(',', ';')).join(','));
+  });
+  const csv=lines.join('\n'); const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='stock.csv'; a.click(); URL.revokeObjectURL(url);
+  toast('Stock exportado a CSV','ok');
+}
+function exportStockXLSX(){
+  let list=stockBaseList();
+  const carrier=(byId('fCarrier')||{}).value||'';
+  const status=(byId('fStatus')||{}).value||'';
+  const q=(byId('fQuery')||{}).value||''; const qn=q.trim().toLowerCase();
+  if(carrier) list=list.filter(s=>s.carrier===carrier);
+  if(status) list=list.filter(s=>(s.status||'stock')===status);
+  if(qn) list=list.filter(s=> String(s.icc||'').toLowerCase().includes(qn) || String(s.dn||'').toLowerCase().includes(qn));
+  const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u.username]));
+  const headers=['ICC','DN','Carrier','Estado','Asignado a','Expira','Días'];
+  const data=list.map(s=>{
+    const d= s.expiresAt? Math.max(0, daysLeft(s.expiresAt)) : '';
+    return [s.icc||'', s.dn||'', s.carrier||'', s.status||'stock', (s.ownerId?usersById[s.ownerId]:'')||'', s.expiresAt? new Date(s.expiresAt).toLocaleDateString():'', d];
+  });
+  downloadXLSXFromAOA('stock.xlsx', [headers, ...data], 'Stock');
+  toast('Stock exportado a Excel','ok');
+}
+
+/* ===== Transferencias ===== */
+function renderTransfer(v){
+  const me=STATE.currentUser;
+  const canAdmin = me.role==='admin';
+  const targetRoleOptions = canAdmin ? ['distribuidor','vendedor'] : ['vendedor'];
+  v.innerHTML=`<div class="card">
+    <h3>Transferencias ${canAdmin? '(aprobación y creación)':'(solicitudes)'}</h3>
+    <div class='grid cols-2'>
+      <div>
+        <h4>Crear ${canAdmin?'transferencia inmediata/solicitud':'solicitud de transferencia'}</h4>
+        <p style='color:var(--mut)'>Sube Excel (1 columna ICC o DN) o pega lista (uno por línea). ${canAdmin?'Si eres admin puedes <b>aplicar de inmediato</b>':''}</p>
+        <div class='grid cols-2'>
+          <div><label>Lista</label><textarea id='tf_list' rows='8' style='width:100%'></textarea></div>
+          <div>
+            <label>Excel</label>
+            <input id='tf_file' type='file' accept='.xlsx,.xls,.csv,.xlsm,.xlsb' onchange="previewExcelGeneric(event,'tf_prev')"/>
+            <div id='tf_prev' class='preview'>Previsualización</div>
+          </div>
+        </div>
+        <div class='grid cols-3' style='margin-top:8px'>
+          <div>
+            <label>Rol destino</label>
+            <select id='tf_role'>${targetRoleOptions.map(r=>`<option value='${r}'>${ROLES[r]}</option>`).join('')}</select>
+          </div>
+          <div>
+            <label>Usuario destino</label>
+            <select id='tf_user'></select>
+          </div>
+          <div style='align-self:end'>
+            ${canAdmin?`<label><input type='checkbox' id='tf_applyNow'/> Aplicar ahora</label>`:''}
+          </div>
+        </div>
+        <div style='margin-top:8px;display:flex;gap:8px'>
+          <button class='badge' onclick='tfCreate()'>${canAdmin?'Crear (o aplicar)':'Crear solicitud'}</button>
+        </div>
+      </div>
+      <div>
+        <h4>Mis solicitudes</h4>
+        <div class='preview' style='max-height:45vh'>
+          <table><thead><tr><th>Fecha</th><th>Items</th><th>Para</th><th>Status</th></tr></thead><tbody id='tf_myrows'></tbody></table>
+        </div>
+        ${canAdmin?`<h4 style='margin-top:10px'>Pendientes de aprobación</h4>
+        <div class='preview' style='max-height:45vh'>
+          <table><thead><tr><th>Fecha</th><th>Items</th><th>De</th><th>Para</th><th>Acciones</th></tr></thead><tbody id='tf_adminrows'></tbody></table>
+        </div>`:''}
+      </div>
+    </div>
+  </div>`;
+  refillDestUsers(); byId('tf_role').onchange=refillDestUsers;
+  tfRenderLists();
+}
+function refillDestUsers(){
+  const role=byId('tf_role').value; const sel=byId('tf_user');
+  const opts=STATE.users.filter(u=>u.role===role).map(u=>`<option value='${u.id}'>${u.username}</option>`).join('');
+  sel.innerHTML=opts||'<option value="">(sin usuarios)</option>';
+}
+async function tfCreate(){
+  const me=STATE.currentUser; const toRole=byId('tf_role').value; const toId=byId('tf_user').value;
+  const manual=(byId('tf_list').value||'').split(/\n|\r/).map(x=>x.trim()).filter(Boolean);
+  const file=byId('tf_file').files[0]; let fromExcel=[];
+  if(file){ const rows=await readExcelFile(file); fromExcel = rows.map(r=> String(Object.values(r)[0]||'').trim()).filter(Boolean); }
+  const keys=[...new Set([...manual,...fromExcel])]; if(!keys.length){ toast('No hay elementos','warn'); return; }
+  const exists = keys.map(k=> STATE.sims.find(s=> s.icc===k || s.dn===k)).filter(Boolean);
+  if(!exists.length){ toast('Ningún ICC/DN coincide con el stock','danger'); return; }
+  const items = exists.map(s=>({icc:s.icc,dn:s.dn}));
+  const isAdmin = me.role==='admin'; const applyNow = isAdmin && (byId('tf_applyNow')?.checked);
+  const req={id:uuid(), items, fromId:me.id, toId, toRole, status: applyNow?'aprobada':'pendiente', createdAt:nowISO(), approvedAt:null, approvedBy:null};
+  STATE.transfers.unshift(req);
+  if(applyNow){ tfApply(req.id); }
+  save(STATE); pushHistory('TRANSFER', (applyNow?'Aplicada':'Solicitada')+` transferencia de ${items.length} SIM(s)`,{toRole,toId});
+  tfRenderLists(); toast((isAdmin&&applyNow)?'Transferencia aplicada.':'Solicitud creada.','ok');
+}
+function tfRenderLists(){
+  const me=STATE.currentUser; const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u.username]));
+  const my=STATE.transfers.filter(t=> t.fromId===me.id).slice(0,200);
+  byId('tf_myrows').innerHTML = my.map(t=>`<tr><td>${new Date(t.createdAt).toLocaleString()}</td><td>${t.items.length}</td><td>${usersById[t.toId]||t.toId}</td><td>${t.status}</td></tr>`).join('') || '<tr><td colspan="4" style="color:#9ca3af">Sin solicitudes</td></tr>';
+  if(me.role==='admin'){
+    const pend=STATE.transfers.filter(t=> t.status==='pendiente').slice(0,200);
+    byId('tf_adminrows').innerHTML = pend.map(t=>{
+      const de=usersById[t.fromId]||t.fromId; const para=usersById[t.toId]||t.toId;
+      return `<tr><td>${new Date(t.createdAt).toLocaleString()}</td><td>${t.items.length}</td><td>${de}</td><td>${para}</td>
+        <td style='white-space:nowrap'>
+          <button class='badge' onclick="tfApprove('${t.id}',true)">Aprobar</button>
+          <button class='badge' onclick="tfApprove('${t.id}',false)" style='color:#fca5a5'>Rechazar</button>
+        </td></tr>`;
+    }).join('') || '<tr><td colspan="5" style="color:#9ca3af">Sin pendientes</td></tr>';
+  }
+}
+function tfApprove(id,ok){
+  const t=STATE.transfers.find(x=>x.id===id); if(!t) return;
+  t.status = ok?'aprobada':'rechazada'; t.approvedAt=nowISO(); t.approvedBy=STATE.currentUser.id; save(STATE);
+  if(ok) tfApply(id);
+  pushHistory('TRANSFER_'+(ok?'OK':'NO'), (ok?'Aprobada':'Rechazada')+` solicitud ${id}`,{});
+  tfRenderLists();
+  toast(ok?'Solicitud aprobada':'Solicitud rechazada', ok?'ok':'warn');
+}
+function tfApply(id){
+  const t=STATE.transfers.find(x=>x.id===id); if(!t) return;
+  const toUser=STATE.users.find(u=>u.id===t.toId);
+  if(!toUser){ t.status='rechazada'; save(STATE); toast('Destino inválido. Transferencia rechazada.','danger'); return; }
+  const now=nowISO(); const exp=new Date(now); exp.setDate(exp.getDate()+180);
+  t.items.forEach(it=>{
+    const sim=STATE.sims.find(s=> s.icc===it.icc || s.dn===it.dn);
+    if(sim){ sim.ownerId=toUser.id; sim.ownerRole=toUser.role; sim.acceptedAt=now; sim.expiresAt=exp.toISOString(); sim.status='stock'; }
+  });
+  save(STATE);
+}
+
+/* ===== Ventas (Ranking) ===== */
+function renderVentas(v){
+  v.innerHTML=`<div class='card'>
+    <div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'>
+      <h3>Ventas por vendedor</h3>
+      <div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'>
+        <label>Desde</label><input type='date' id='vr_from'/>
+        <label>Hasta</label><input type='date' id='vr_to'/>
+        <label>Carrier</label>
+        <select id='vr_car'><option value=''>Todos</option>${STATE.carriers.map(c=>`<option>${c}</option>`).join('')}</select>
+        <button class='badge' onclick='ventasRenderTable()'>Aplicar</button>
+        <button class='badge' onclick='ventasExportCSV()'>Exportar CSV</button>
+      </div>
+    </div>
+    <div class='preview' style='max-height:60vh'>
+      <table><thead><tr><th>Vendedor</th><th>#Recargas</th><th>Total $</th></tr></thead><tbody id='vr_rows'></tbody></table>
+    </div>
+  </div>`;
+  ventasRenderTable();
+}
+function ventasRange(){
+  const f=byId('vr_from').value; const t=byId('vr_to').value;
+  const from = f? new Date(f+'T00:00:00') : new Date('1970-01-01');
+  const to   = t? new Date(t+'T23:59:59') : new Date('2999-12-31');
+  return [from,to];
+}
+function ventasFiltered(){
+  const [from,to]=ventasRange(); const car=(byId('vr_car')||{}).value||'';
+  return STATE.recargas.filter(r=>{
+    const d=new Date(r.createdAt||r.scheduleAt||nowISO());
+    if(d<from || d>to) return false;
+    if(car && r.carrier!==car) return false;
+    return true;
+  });
+}
+function ventasRenderTable(){
+  const me=STATE.currentUser; const recs=ventasFiltered();
+  const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u.username]));
+  const bucket={};
+  recs.forEach(r=>{
+    const uid=r.createdBy; if(!uid) return;
+    if(me.role==='vendedor' && uid!==me.id) return; // vendedor solo se ve a sí mismo
+    if(!bucket[uid]) bucket[uid]={count:0,total:0};
+    bucket[uid].count+= (r.numbers?.length||1);
+    bucket[uid].total+= Number(r.amount||0);
+  });
+  const rows=Object.entries(bucket).map(([uid,st])=>({user:usersById[uid]||uid,count:st.count,total:st.total})).sort((a,b)=> b.total-a.total);
+  byId('vr_rows').innerHTML = rows.map(r=>`<tr><td>${r.user}</td><td>${r.count}</td><td>$${r.total.toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="3" style="color:#9ca3af">Sin datos</td></tr>';
+}
+function ventasExportCSV(){
+  const me=STATE.currentUser; const recs=ventasFiltered();
+  const usersById=Object.fromEntries(STATE.users.map(u=>[u.id,u.username]));
+  const headers=['vendedor','num_recargas','total']; const lines=[headers.join(',')];
+  const bucket={};
+  recs.forEach(r=>{
+    const uid=r.createdBy; if(!uid) return;
+    if(me.role==='vendedor' && uid!==me.id) return;
+    if(!bucket[uid]) bucket[uid]={count:0,total:0};
+    bucket[uid].count+=(r.numbers?.length||1);
+    bucket[uid].total+=Number(r.amount||0);
+  });
+  Object.entries(bucket).forEach(([uid,st])=>{ lines.push([usersById[uid]||uid, st.count, st.total.toFixed(2)].join(',')); });
+  const csv=lines.join('\n'); const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='ventas_ranking.csv'; a.click(); URL.revokeObjectURL(url);
+  toast('Ventas exportadas a CSV','ok');
+}
+
+/* ===== Recargas ===== */
+function renderRecargaMasiva(v){
+  v.innerHTML=`<div class="card"><h3>Recarga masiva</h3>
+    <label>Excel (1 columna con números)</label>
+    <input id='recMasFile' type='file' accept='.xlsx,.xls,.csv,.xlsm,.xlsb' onchange='recMasPreviewChange(event)'/>
+    <div id='recMasPreview' class='preview'>Sin archivo</div><br>
+    <label>Monto $</label>
+    <input id='recMasAmount' type='number' min='0' step='1' placeholder='50'/><br>
+    <label>Carrier</label>
+    <select id='recMasCarrier'>${STATE.carriers.map(c=>`<option>${c}</option>`).join('')}</select><br>
+    <label>Programar (opcional)</label>
+    <input id='recMasWhen' type='datetime-local'/><br>
+    <button class='badge' onclick='doRecargaMasiva(true)'>Ejecutar ahora</button>
+    <button class='badge' onclick='doRecargaMasiva(false)'>Programar</button>
+    <div id='recMasSummary' class='card' style='display:none;margin-top:10px'></div>
+  </div>`;
+}
+function recMasPreviewChange(e){
+  const f=e.target.files[0]; if(!f){ byId('recMasPreview').textContent='Sin archivo'; return; }
+  readExcelFile(f).then(rows=>{
+    const nums=rows.map(r=>String(Object.values(r)[0]||'').replace(/\D/g,'')).filter(x=>x.length>=8);
+    const sample=nums.slice(0,10).map(n=>`<code>${n}</code>`).join(', ');
+    byId('recMasPreview').innerHTML = nums.length? `Detectados <b>${nums.length}</b> números. Muestra: ${sample}` : 'No se detectaron números válidos';
+  }).catch(err=>toast('Error leyendo Excel: '+err,'danger'));
+}
+async function doRecargaMasiva(runNow){
+  const f=byId('recMasFile').files[0]; if(!f){ toast('Elige archivo','warn'); return; }
+  const rows=await readExcelFile(f); if(!rows.length){ toast('Excel vacío','warn'); return; }
+  const raw=rows.map(r=> Object.values(r)[0]);
+  const cleaned=raw.map(v=>normalizeNum(v));
+  const valid=cleaned.filter(x=>x && x.length>=8);
+  const unique=[...new Set(valid)];
+  const amount=Number(byId('recMasAmount').value||0); const carrier=byId('recMasCarrier').value;
+  const when = runNow? nowISO() : (byId('recMasWhen').value? new Date(byId('recMasWhen').value).toISOString() : nowISO());
+  scheduleRecarga(unique, amount, when, carrier);
+  const box=byId('recMasSummary'); box.style.display='block';
+  box.innerHTML = `<h4>Resumen de recarga</h4><ul><li>Números únicos: <b>${unique.length}</b></li></ul>`;
+  toast('Recarga registrada: '+unique.length+' números','ok');
+  openTab('dashboard');
+}
+function renderRecargaIndividual(v){
+  v.innerHTML=`<div class="card"><h3>Recarga individual</h3>
+    <label>Número</label>
+    <input id='recIndNum' placeholder='10 dígitos'/><br>
+    <label>Monto $</label>
+    <input id='recIndAmount' type='number' min='0' step='1' placeholder='50'/><br>
+    <label>Carrier</label>
+    <select id='recIndCarrier'>${STATE.carriers.map(c=>`<option>${c}</option>`).join('')}</select><br>
+    <label>Programar (opcional)</label>
+    <input id='recIndWhen' type='datetime-local'/><br>
+    <button class='badge' onclick='doRecargaIndividual(true)'>Ejecutar ahora</button>
+    <button class='badge' onclick='doRecargaIndividual(false)'>Programar</button></div>`;
+}
+function doRecargaIndividual(runNow){
+  const num=normalizeNum(byId('recIndNum').value||''); if(num.length<8){ toast('Número inválido','warn'); return; }
+  const amount=Number(byId('recIndAmount').value||0); const carrier=byId('recIndCarrier').value;
+  const when = runNow? nowISO() : (byId('recIndWhen').value? new Date(byId('recIndWhen').value).toISOString() : nowISO());
+  scheduleRecarga([num], amount, when, carrier);
+  toast('Recarga individual registrada','ok');
+  openTab('dashboard');
+}
+function scheduleRecarga(nums,amount,whenISO,carrier){
+  const rec={id:uuid(), numbers:nums, amount:Number(amount||0), carrier:carrier||null, scheduleAt:whenISO||nowISO(), createdBy:STATE.currentUser.id, createdAt:nowISO()};
+  STATE.recargas.unshift(rec); save(STATE);
+  const known = new Set(STATE.sims.map(s=> String(s.dn||'')));
+  const fuera = nums.filter(n=> !known.has(String(n)));
+  if(fuera.length){ pushHistory('ALERTA','Recarga a '+fuera.length+' número(s) fuera de stock',{lista:fuera.slice(0,50)}); }
+  pushHistory('RECARGA',`Recarga ${nums.length>1?'masiva':'individual'} ${carrier?('('+carrier+') '):''} por $${amount}`,{carrier,count:nums.length});
+}
+
+/* ===== Transfer accept preview util ===== */
+function previewExcelGeneric(e,targetId){
+  const f=e.target.files[0]; if(!f) return; readExcelFile(f).then(rows=>{ buildPreviewTable(rows.slice(0,10), targetId); }).catch(err=>toast('Error leyendo Excel: '+err,'danger'));
+}
+
+/* ===== Cargar SIMs ===== */
+function renderCargarSIMs(v){
+  v.innerHTML=`<div class='card'><h3>Cargar SIMs por Excel</h3>
+    <p>Sube un archivo. Detectamos columnas <b>ICC</b>, <b>DN</b> y <b>Carrier</b>. Previsualizamos las primeras 10 filas.</p>
+    <div class='row' style='gap:8px'>
+      <input id='simFile' type='file' accept='.xlsx,.xls,.csv,.xlsm,.xlsb' onchange='onSIMFileChange(event)'/>
+      <button class='badge' onclick='downloadTemplate("sims")'>Descargar plantilla SIMs</button>
+    </div>
+    <div id='simPreview' class='preview' style='margin-top:8px'>Previsualización vacía</div>
+    <div class='card'>
+      <div>Mapeo de columnas (puedes corregirlo):</div>
+      <label>ICC</label>
+      <select id='mapICC'><option value='auto'>Auto</option></select>
+      <label>DN</label>
+      <select id='mapDN'><option value='auto'>Auto</option></select>
+      <label>Carrier (opcional)</label>
+      <select id='mapCarrier'><option value='auto'>Auto</option></select>
+      <button style='margin-left:8px' onclick='doCargarSIMs()'>Cargar al stock</button>
+    </div>
+    <div id='simLoadSummary' class='card' style='display:none'></div>
+  </div>`;
+}
+async function onSIMFileChange(e){
+  const f=e.target.files[0]; if(!f){ byId('simPreview').innerText='Previsualización vacía'; return; }
+  const rows=await readExcelFile(f);
+  if(!rows.length){ byId('simPreview').innerText='El archivo no tiene filas'; return; }
+  buildPreviewTable(rows.slice(0,10), 'simPreview');
+  const headers = Object.keys(rows[0]); const det = detectColumns(headers);
+  const opts=(id)=>{ const el=byId(id); el.innerHTML='<option value="auto">Auto</option>'+headers.map(h=>`<option value='${h}'>${h}</option>`).join(''); };
+  opts('mapICC'); opts('mapDN'); opts('mapCarrier');
+  if(det.icc) byId('mapICC').value=det.icc; if(det.dn) byId('mapDN').value=det.dn; if(det.carrier) byId('mapCarrier').value=det.carrier;
+}
+async function doCargarSIMs(){
+  const f=byId('simFile').files[0]; if(!f){ toast('Elige archivo','warn'); return; }
+  const rows=await readExcelFile(f); if(!rows.length){ toast('Excel vacío','warn'); return; }
+  const headers = Object.keys(rows[0]); const det = detectColumns(headers);
+  const cICC = byId('mapICC').value==='auto'? (det.icc||headers[0]) : byId('mapICC').value;
+  const cDN  = byId('mapDN').value==='auto'?  (det.dn ||headers[1]||headers[0]) : byId('mapDN').value;
+  const cCar = byId('mapCarrier').value==='auto'? det.carrier : byId('mapCarrier').value;
+  let added=0, dupInFile=0, dupInDB=0, emptyRows=0;
+  const seen=new Set();
+  rows.forEach(r=>{
+    const icc = String(r[cICC]||'').trim();
+    const dn  = String(r[cDN]||'').trim();
+    let carrier = cCar? String(r[cCar]||'').trim() : '';
+    if(!icc && !dn){ emptyRows++; return; }
+    const key=(icc||'')+'|'+(dn||'');
+    if(seen.has(key)){ dupInFile++; return; }
+    seen.add(key);
+    if(existsSim(icc,dn)){ dupInDB++; return; }
+    if(!carrier) carrier = STATE.carriers[0]||'TELCEL';
+    STATE.sims.push({id:uuid(), icc, dn, carrier, status:'stock'}); added++;
+  });
+  save(STATE);
+  pushHistory('STOCK',`Carga: +${added}, duplicados archivo: ${dupInFile}, duplicados sistema: ${dupInDB}, vacías: ${emptyRows}`,{});
+  const box=byId('simLoadSummary'); box.style.display='block';
+  box.innerHTML = `<h4>Resumen de carga</h4>
+    <ul><li>Agregadas: <b>${added}</b></li><li>Duplicados archivo: <b>${dupInFile}</b></li><li>Duplicados existentes: <b>${dupInDB}</b></li><li>Vacías: <b>${emptyRows}</b></li></ul>`;
+  toast('SIMs cargadas: '+added,'ok');
+  openTab('dashboard');
+}
+
+/* ===== Usuarios (CRUD) ===== */
+function renderUsuarios(v){
+  if(STATE.currentUser?.role!=='admin'){ v.innerHTML='<div class="card">Sin permiso</div>'; return; }
+  const rows=STATE.users.map(u=>{
+    return `<tr>
+      <td>${u.username}</td>
+      <td>${ROLES[u.role]||u.role}</td>
+      <td>${u.id}</td>
+      <td style="white-space:nowrap;display:flex;gap:6px;align-items:center">
+        <button class="badge" onclick="uiEditUser('${u.id}')">Editar</button>
+        <button class="badge" onclick="uiResetPass('${u.id}')">Reiniciar pass</button>
+        <button class="badge" style="color:#fca5a5" onclick="uiDeleteUser('${u.id}')">Eliminar</button>
+      </td>
+    </tr>`;
+  }).join('');
+  v.innerHTML=`<div class='card'>
+    <div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'>
+      <h3>Gestión de Usuarios</h3>
+      <button class='badge' onclick='uiNewUser()'>+ Nuevo usuario</button>
+    </div>
+    <div class='preview' style='max-height:60vh'>
+      <table>
+        <thead><tr><th>Usuario</th><th>Rol</th><th>ID</th><th>Acciones</th></tr></thead>
+        <tbody>${rows||'<tr><td colspan="4" style="color:#9ca3af">Sin usuarios</td></tr>'}</tbody>
+      </table>
+    </div>
+    <div id='userFormBox'></div>
+  </div>`;
+}
+function uiNewUser(){
+  const box=byId('userFormBox');
+  box.innerHTML = `<div class='card'>
+    <h4>Nuevo usuario</h4>
+    <div class='grid cols-3'>
+      <div><label>Usuario</label><input id='u_username' placeholder='usuario'/></div>
+      <div><label>Contraseña</label><input id='u_pass' type='password' placeholder='min 4'/></div>
+      <div><label>Rol</label>
+        <select id='u_role'>
+          <option value='admin'>Administrador</option>
+          <option value='distribuidor'>Distribuidor</option>
+          <option value='vendedor'>Vendedor</option>
+        </select>
+      </div>
+    </div>
+    <div style='margin-top:8px;display:flex;gap:8px'>
+      <button class='badge' onclick='uiSaveNewUser()'>Guardar</button>
+      <button class='badge' onclick="byId('userFormBox').innerHTML=''">Cancelar</button>
+    </div>
+  </div>`;
+}
+function uiSaveNewUser(){
+  const username=(byId('u_username').value||'').trim();
+  const pass=(byId('u_pass').value||'').trim();
+  const role=byId('u_role').value;
+  if(username.length<3){ toast('Usuario muy corto','warn'); return; }
+  if(pass.length<4){ toast('Contraseña muy corta','warn'); return; }
+  if(STATE.users.some(u=>u.username.toLowerCase()===username.toLowerCase())){ toast('Usuario ya existe','danger'); return; }
+  STATE.users.push({id:'u_'+uuid(),username,pass,role}); save(STATE); pushHistory('USUARIOS','Alta de usuario '+username,{role}); openTab('usuarios');
+  toast('Usuario creado','ok');
+}
+function uiEditUser(id){
+  const u=STATE.users.find(x=>x.id===id); if(!u) return;
+  const box=byId('userFormBox');
+  box.innerHTML = `<div class='card'>
+    <h4>Editar usuario</h4>
+    <div class='grid cols-3'>
+      <div><label>Usuario</label><input id='eu_username' value='${u.username}'/></div>
+      <div><label>Rol</label>
+        <select id='eu_role'>
+          <option value='admin' ${u.role==='admin'?'selected':''}>Administrador</option>
+          <option value='distribuidor' ${u.role==='distribuidor'?'selected':''}>Distribuidor</option>
+          <option value='vendedor' ${u.role==='vendedor'?'selected':''}>Vendedor</option>
+        </select>
+      </div>
+      <div style='align-self:end'><button class='badge' onclick="uiApplyEditUser('${u.id}')">Guardar cambios</button></div>
+    </div>
+  </div>`;
+}
+function uiApplyEditUser(id){
+  const u=STATE.users.find(x=>x.id===id); if(!u) return;
+  const newUser=(byId('eu_username').value||'').trim();
+  const newRole=byId('eu_role').value;
+  if(!newUser){ toast('Usuario requerido','warn'); return; }
+  if(STATE.users.some(x=>x.username.toLowerCase()===newUser.toLowerCase() && x.id!==id)){ toast('Usuario ya existe','danger'); return; }
+  if(u.role==='admin' && newRole!=='admin'){
+    const admins=STATE.users.filter(x=>x.role==='admin').length;
+    if(admins<=1){ toast('Debe quedar al menos un administrador','warn'); return; }
+  }
+  u.username=newUser; u.role=newRole; save(STATE); pushHistory('USUARIOS','Edición de usuario '+u.username,{role:newRole}); openTab('usuarios');
+  toast('Usuario actualizado','ok');
+}
+function uiResetPass(id){
+  const u=STATE.users.find(x=>x.id===id); if(!u) return; const np=prompt('Nueva contraseña para '+u.username+':',''); if(np===null) return; if((np||'').length<4){ toast('Mínimo 4 caracteres','warn'); return; }
+  u.pass=np; save(STATE); pushHistory('USUARIOS','Reset pass de '+u.username,{}); toast('Contraseña actualizada','ok');
+}
+function uiDeleteUser(id){
+  const me=STATE.currentUser; if(me.id===id){ toast('No puedes eliminar tu propia cuenta','warn'); return; }
+  const u=STATE.users.find(x=>x.id===id); if(!u) return;
+  if(u.role==='admin' && STATE.users.filter(x=>x.role==='admin').length<=1){ toast('Debe quedar al menos un administrador','warn'); return; }
+  if(!confirm('¿Eliminar usuario '+u.username+'?')) return;
+  STATE.users=STATE.users.filter(x=>x.id!==id);
+  STATE.sims.forEach(s=>{ if(s.ownerId===id){ s.ownerId=null; s.ownerRole=null; } });
+  save(STATE); pushHistory('USUARIOS','Eliminado '+u.username,{}); openTab('usuarios');
+  toast('Usuario eliminado','ok');
+}
+
+/* ===== Carriers (CRUD) ===== */
+function renderCarriers(v){
+  if(STATE.currentUser?.role!=='admin'){ v.innerHTML='<div class="card">Sin permiso</div>'; return; }
+  const rows=STATE.carriers.map((c,i)=>{
+    const enUso=STATE.sims.some(s=>s.carrier===c);
+    return `<tr>
+      <td>${c}</td>
+      <td>${enUso?'<span style="color:var(--mut)">En uso</span>':'—'}</td>
+      <td style="white-space:nowrap;display:flex;gap:6px;align-items:center">
+        <button class="badge" onclick="uiRenameCarrier(${i})">Renombrar</button>
+        <button class="badge" style="color:#fca5a5" onclick="uiDeleteCarrier(${i})">Eliminar</button>
+      </td>
+    </tr>`;
+  }).join('');
+  v.innerHTML=`<div class='card'>
+    <div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'>
+      <h3>Gestión de Carriers</h3>
+      <div style='display:flex;gap:8px'>
+        <input id='newCarrier' placeholder='Nombre del carrier'/>
+        <button class='badge' onclick='uiAddCarrier()'>+ Agregar</button>
+      </div>
+    </div>
+    <div class='preview' style='max-height:60vh'>
+      <table>
+        <thead><tr><th>Carrier</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="3" style="color:#9ca3af">Sin carriers</td></tr>'}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+function uiAddCarrier(){
+  const name=(byId('newCarrier').value||'').trim(); if(name.length<2){ toast('Nombre muy corto','warn'); return; }
+  if(STATE.carriers.some(c=>c.toLowerCase()===name.toLowerCase())){ toast('Carrier ya existe','danger'); return; }
+  STATE.carriers.push(name); save(STATE); pushHistory('CARRIERS','Alta carrier '+name,{}); openTab('carriers');
+  toast('Carrier agregado','ok');
+}
+function uiRenameCarrier(idx){
+  const old=STATE.carriers[idx]; const name=prompt('Nuevo nombre para '+old, old); if(name===null) return; const n=name.trim(); if(n.length<2){ toast('Nombre muy corto','warn'); return; }
+  if(STATE.carriers.some((c,i)=>i!==idx && c.toLowerCase()===n.toLowerCase())){ toast('Ya existe otro con ese nombre','danger'); return; }
+  const updateSims = confirm('¿Renombrar también en SIMs que usan "'+old+'"?');
+  STATE.carriers[idx]=n;
+  if(updateSims){ STATE.sims.forEach(s=>{ if(s.carrier===old) s.carrier=n; }); }
+  save(STATE); pushHistory('CARRIERS','Renombrado '+old+' → '+n,{updateSims}); openTab('carriers');
+  toast('Carrier renombrado','ok');
+}
+function uiDeleteCarrier(idx){
+  const name=STATE.carriers[idx];
+  const enUso=STATE.sims.some(s=>s.carrier===name);
+  if(enUso){ toast('No se puede eliminar: hay SIMs con este carrier','warn'); return; }
+  if(!confirm('¿Eliminar carrier '+name+'?')) return;
+  STATE.carriers.splice(idx,1); save(STATE); pushHistory('CARRIERS','Eliminado '+name,{}); openTab('carriers');
+  toast('Carrier eliminado','ok');
+}
+
+/* ===== Herramientas ===== */
+function renderHerramientas(v){v.innerHTML=`<div class='card'><h3>Herramientas</h3>
+  <div style='display:flex;gap:8px;flex-wrap:wrap'>
+    <button class='badge' onclick='sembrarSIMsDemo()'>Sembrar 50 SIMs demo</button>
+    <button class='badge' style='background:#2b132b;border-color:#5b2b5b' onclick='resetDemo()'>Borrar todo y reiniciar</button>
+  </div>
+  <p style='color:#9ca3af;font-size:12px;margin-top:6px'>El borrado reinicia <b>localStorage</b>.</p>
+</div>`;}
+function sembrarSIMsDemo(){
+  STATE.sims=[]; const carriers=STATE.carriers; const users=STATE.users; let n=50;
+  while(n--){ const car=carriers[Math.floor(Math.random()*carriers.length)]; const owner=users[Math.floor(Math.random()*users.length)];
+    const icc='89'+Math.floor(1e12+Math.random()*9e12).toString(); const dn='5'+Math.floor(1e9+Math.random()*9e9).toString().slice(0,9);
+    const sim={id:uuid(),icc,dn,carrier:car,status:'stock',ownerId:owner.id,ownerRole:owner.role};
+    if(Math.random()<0.33){ const acc=new Date(); const exp=new Date(acc); exp.setDate(exp.getDate()+Math.floor(5+Math.random()*200)); sim.acceptedAt=acc.toISOString(); sim.expiresAt=exp.toISOString(); }
+    STATE.sims.push(sim);
+  }
+  save(STATE); pushHistory('SEED','Se crearon 50 SIMs demo',{}); openTab('dashboard');
+  toast('Se sembraron 50 SIMs demo','ok');
+}
+function resetDemo(){ localStorage.removeItem(LS_KEY); STATE=DEFAULT_STATE(); save(STATE); toast('Datos borrados. Se recargará.','warn'); location.reload(); }
+
+/* ===== Autologin ===== */
+if(STATE.currentUser){ byId('loginView').classList.add('hidden'); byId('app').classList.remove('hidden'); renderSidebar('dashboard'); openTab('dashboard'); }
+
+/* ===== Descargas plantillas (CSV simple) ===== */
+function downloadTemplate(kind){
+  let headers='', name='template.csv';
+  if(kind==='sims'){ headers='ICC,DN,Carrier'; name='plantilla_sims.csv'; }
+  if(kind==='recarga'){ headers='Numero'; name='plantilla_recarga.csv'; }
+  if(kind==='transfer'){ headers='ICC_o_DN'; name='plantilla_transfer.csv'; }
+  const blob=new Blob([headers+'\n'],{type:'text/csv;charset=utf-8;'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=name; a.click(); URL.revokeObjectURL(url);
+}
+</script>
+</body>
+</html>
